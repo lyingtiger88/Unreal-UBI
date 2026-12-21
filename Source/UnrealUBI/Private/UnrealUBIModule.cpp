@@ -6,7 +6,6 @@
 #include "Engine/Blueprint.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/SCS_Node.h"
-#include "Kismet2/BlueprintEditorUtils.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
@@ -142,8 +141,27 @@ namespace UnrealUBI
         }
         BlueprintJson->SetArrayField(TEXT("components"), ComponentsJson);
 
+        // Collect the graph arrays exposed by UBlueprint directly.
+        // FBlueprintEditorUtils::GetAllGraphs is not available in UE 5.8.
         TArray<UEdGraph*> Graphs;
-        FBlueprintEditorUtils::GetAllGraphs(Blueprint, Graphs);
+        Graphs.Append(Blueprint->UbergraphPages);
+        Graphs.Append(Blueprint->FunctionGraphs);
+        Graphs.Append(Blueprint->MacroGraphs);
+        Graphs.Append(Blueprint->DelegateSignatureGraphs);
+
+        // Avoid duplicate graph entries if an asset references a graph in
+        // more than one collection.
+        TSet<UEdGraph*> UniqueGraphs;
+        Graphs.RemoveAll([&UniqueGraphs](UEdGraph* Graph)
+        {
+            if (!Graph || UniqueGraphs.Contains(Graph))
+            {
+                return true;
+            }
+
+            UniqueGraphs.Add(Graph);
+            return false;
+        });
 
         TArray<TSharedPtr<FJsonValue>> GraphsJson;
         for (const UEdGraph* Graph : Graphs)
