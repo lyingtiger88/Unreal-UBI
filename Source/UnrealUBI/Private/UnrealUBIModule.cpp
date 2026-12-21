@@ -11,6 +11,8 @@
 #include "EdGraph/EdGraphPin.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/EngineVersion.h"
+#include "Misc/App.h"
 #include "HAL/FileManager.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
