@@ -1,4 +1,18 @@
 #include "Modules/ModuleManager.h"
+#include "BlueprintEditorContext.h"
+#include "ToolMenus.h"
+#include "ToolMenu.h"
+#include "ToolMenuSection.h"
+#include "ToolMenuEntry.h"
+#include "Framework/Application/SlateApplication.h"
+#include "HAL/PlatformApplicationMisc.h"
+#include "Widgets/SWindow.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SVerticalBox.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Styling/AppStyle.h"
 #include "HAL/IConsoleManager.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -189,7 +203,10 @@ public:
             FConsoleCommandDelegate::CreateRaw(this, &FUnrealUBIModule::DumpBlueprints),
             ECVF_Default);
 
-        UE_LOG(LogUnrealUBI, Display, TEXT("Unreal UBI loaded. Run UBI.Dump in the Output Log console."));
+        UToolMenus::RegisterStartupCallback(
+            FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FUnrealUBIModule::RegisterMenus));
+
+        UE_LOG(LogUnrealUBI, Display, TEXT("Unreal UBI loaded. Open a Blueprint and click UBI in its toolbar."));
     }
 
     virtual void ShutdownModule() override
@@ -199,10 +216,133 @@ public:
             IConsoleManager::Get().UnregisterConsoleObject(DumpCommand, false);
             DumpCommand = nullptr;
         }
+
+        UToolMenus::UnRegisterStartupCallback(this);
+        UToolMenus::UnregisterOwner(this);
     }
 
 private:
     IConsoleObject* DumpCommand = nullptr;
+
+    void RegisterMenus()
+    {
+        UToolMenu* Toolbar = UToolMenus::Get()->ExtendMenu(TEXT("AssetEditor.BlueprintEditor.ToolBar"));
+        if (!Toolbar)
+        {
+            UE_LOG(LogUnrealUBI, Error, TEXT("Could not extend Blueprint Editor toolbar."));
+            return;
+        }
+
+        FToolMenuSection& Section = Toolbar->FindOrAddSection(TEXT("UnrealUBI"));
+        FToolMenuEntry Entry = FToolMenuEntry::InitToolBarButton(
+            TEXT("UnrealUBI.ReadActiveBlueprint"),
+            FToolUIAction(FToolMenuExecuteAction::CreateRaw(this, &FUnrealUBIModule::ReadActiveBlueprint)),
+            FText::FromString(TEXT("UBI")),
+            FText::FromString(TEXT("Read the Blueprint currently open in this editor and show its structure as text.")),
+            FSlateIcon(),
+            EUserInterfaceActionType::Button,
+            NAME_None);
+        Section.AddEntry(Entry);
+    }
+
+    void ReadActiveBlueprint(const FToolMenuContext& Context)
+    {
+        const UBlueprintEditorToolMenuContext* BlueprintContext =
+            Context.FindContext<UBlueprintEditorToolMenuContext>();
+
+        UBlueprint* Blueprint = BlueprintContext ? BlueprintContext->GetBlueprintObj() : nullptr;
+        if (!Blueprint)
+        {
+            UE_LOG(LogUnrealUBI, Warning, TEXT("UBI: No active Blueprint was found in this editor context."));
+            return;
+        }
+
+        FAssetRegistryModule& AssetRegistryModule =
+            FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+
+        const FAssetData Asset = AssetRegistryModule.Get().GetAssetByObjectPath(FSoftObjectPath(Blueprint));
+        TSharedRef<FJsonObject> BlueprintJson =
+            UnrealUBI::MakeBlueprintJson(Blueprint, Asset, AssetRegistryModule.Get());
+
+        FString Output;
+        const TSharedRef<TJsonWriter<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>> Writer =
+            TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&Output);
+
+        if (!FJsonSerializer::Serialize(BlueprintJson, Writer))
+        {
+            UE_LOG(LogUnrealUBI, Error, TEXT("UBI: Could not serialize Blueprint %s."), *Blueprint->GetName());
+            return;
+        }
+
+        ShowBlueprintWindow(Blueprint, Output);
+    }
+
+    void ShowBlueprintWindow(UBlueprint* Blueprint, const FString& Output)
+    {
+        const FString WindowTitle = FString::Printf(TEXT("UBI - %s"), *Blueprint->GetName());
+        const FString ClipboardText = Output;
+
+        TSharedRef<SWindow> Window = SNew(SWindow)
+            .Title(FText::FromString(WindowTitle))
+            .ClientSize(FVector2D(1000.0f, 720.0f))
+            .SupportsMaximize(true)
+            .SupportsMinimize(true);
+
+        Window->SetContent(
+            SNew(SBorder)
+            .Padding(8.0f)
+            .BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder")))
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot()
+                .AutoHeight()
+                .Padding(4.0f)
+                [
+                    SNew(STextBlock)
+                    .Text(FText::FromString(FString::Printf(
+                        TEXT("Blueprint: %s    |    Graphs: %d    |    Variables: %d"),
+                        *Blueprint->GetName(),
+                        BlueprintJsonGraphCount(Blueprint),
+                        Blueprint->NewVariables.Num())))
+                ]
+                + SVerticalBox::Slot()
+                .FillHeight(1.0f)
+                .Padding(4.0f)
+                [
+                    SNew(SMultiLineEditableTextBox)
+                    .Text(FText::FromString(ClipboardText))
+                    .IsReadOnly(true)
+                    .AutoWrapText(false)
+                ]
+                + SVerticalBox::Slot()
+                .AutoHeight()
+                .HAlign(HAlign_Right)
+                .Padding(4.0f)
+                [
+                    SNew(SButton)
+                    .Text(FText::FromString(TEXT("Copy Blueprint Text")))
+                    .OnClicked_Lambda([ClipboardText]()
+                    {
+                        FPlatformApplicationMisc::ClipboardCopy(*ClipboardText);
+                        return FReply::Handled();
+                    })
+                ]
+            ]);
+
+        FSlateApplication::Get().AddWindow(Window);
+    }
+
+    int32 BlueprintJsonGraphCount(const UBlueprint* Blueprint) const
+    {
+        if (!Blueprint)
+        {
+            return 0;
+        }
+        return Blueprint->UbergraphPages.Num()
+            + Blueprint->FunctionGraphs.Num()
+            + Blueprint->MacroGraphs.Num()
+            + Blueprint->DelegateSignatureGraphs.Num();
+    }
 
     void DumpBlueprints()
     {
