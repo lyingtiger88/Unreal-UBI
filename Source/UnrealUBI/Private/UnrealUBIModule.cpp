@@ -104,7 +104,7 @@ namespace UnrealUBI
             VariableJson->SetStringField(TEXT("category"), Variable.VarType.PinCategory.ToString());
             VariableJson->SetStringField(TEXT("subcategory"), Variable.VarType.PinSubCategory.ToString());
             VariableJson->SetStringField(TEXT("defaultValue"), Variable.DefaultValue);
-            if (Variable.VarType.PinSubCategoryObject.IsValid())
+            if (Variable.VarType.PinSubCategoryObject != nullptr)
             {
                 VariableJson->SetStringField(TEXT("typeObject"),
                     Variable.VarType.PinSubCategoryObject->GetPathName());
