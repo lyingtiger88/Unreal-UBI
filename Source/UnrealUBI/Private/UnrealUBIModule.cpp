@@ -88,7 +88,7 @@ namespace UnrealUBI
         return GraphJson;
     }
 
-    static TSharedRef<FJsonObject> MakeBlueprintJson(UBlueprint* Blueprint, const FAssetData& Asset)
+    static TSharedRef<FJsonObject> MakeBlueprintJson(UBlueprint* Blueprint, const FAssetData& Asset, IAssetRegistry& AssetRegistry)
     {
         TSharedRef<FJsonObject> BlueprintJson = MakeShared<FJsonObject>();
         BlueprintJson->SetStringField(TEXT("name"), Blueprint->GetName());
@@ -112,6 +112,15 @@ namespace UnrealUBI
             VariablesJson.Add(MakeShared<FJsonValueObject>(VariableJson));
         }
         BlueprintJson->SetArrayField(TEXT("variables"), VariablesJson);
+
+        TArray<FName> PackageDependencies;
+        AssetRegistry.GetDependencies(Asset.PackageName, PackageDependencies);
+        TArray<TSharedPtr<FJsonValue>> DependenciesJson;
+        for (const FName& Dependency : PackageDependencies)
+        {
+            DependenciesJson.Add(MakeShared<FJsonValueString>(Dependency.ToString()));
+        }
+        BlueprintJson->SetArrayField(TEXT("packageDependencies"), DependenciesJson);
 
         TArray<TSharedPtr<FJsonValue>> ComponentsJson;
         if (Blueprint->SimpleConstructionScript)
@@ -202,7 +211,7 @@ private:
             }
 
             TSharedRef<FJsonObject> BlueprintJson =
-                UnrealUBI::MakeBlueprintJson(Blueprint, Asset);
+                UnrealUBI::MakeBlueprintJson(Blueprint, Asset, AssetRegistryModule.Get());
 
             const TArray<TSharedPtr<FJsonValue>>* Graphs = nullptr;
             if (BlueprintJson->TryGetArrayField(TEXT("graphs"), Graphs) && Graphs)
