@@ -16,11 +16,11 @@ A deliberately small, editor-only Unreal Engine plugin for inspecting Blueprint 
 
 ## Install
 
-Copy this repository folder into:
+Copy the plugin contents into a folder named `UnrealUBI` under:
 
 `YourProject/Plugins/UnrealUBI`
 
-The plugin descriptor is `Unreal-UBI.uplugin`. Rename it to `UnrealUBI.uplugin` when installing, so the descriptor name matches the plugin/module name.
+The plugin descriptor is `UnrealUBI.uplugin`. Rename it to `UnrealUBI.uplugin` when installing, so the descriptor name matches the plugin/module name.
 
 Generate project files if needed, build the Editor target, then enable **Unreal UBI** in the Plugins window and restart the editor.
 
