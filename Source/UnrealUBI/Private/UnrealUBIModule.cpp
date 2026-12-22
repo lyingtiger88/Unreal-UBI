@@ -23,6 +23,7 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
+#include "EdGraphUtilities.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/EngineVersion.h"
@@ -100,6 +101,145 @@ namespace UnrealUBI
         GraphJson->SetArrayField(TEXT("nodes"), NodesJson);
         GraphJson->SetNumberField(TEXT("nodeCount"), NodesJson.Num());
         return GraphJson;
+    }
+
+    static FString GetGraphKind(const UBlueprint* Blueprint, const UEdGraph* Graph)
+    {
+        if (Blueprint->UbergraphPages.Contains(const_cast<UEdGraph*>(Graph))) return TEXT("event");
+        if (Blueprint->FunctionGraphs.Contains(const_cast<UEdGraph*>(Graph))) return TEXT("function");
+        if (Blueprint->MacroGraphs.Contains(const_cast<UEdGraph*>(Graph))) return TEXT("macro");
+        if (Blueprint->DelegateSignatureGraphs.Contains(const_cast<UEdGraph*>(Graph))) return TEXT("delegate");
+        return TEXT("other");
+    }
+
+    static FString ExportGraphNativeText(UEdGraph* Graph)
+    {
+        if (!Graph) return FString();
+
+        TSet<UObject*> NodesToExport;
+        for (UEdGraphNode* Node : Graph->Nodes)
+        {
+            if (!Node) continue;
+            Node->PrepareForCopying();
+            NodesToExport.Add(Node);
+        }
+
+        FString NativeText;
+        if (NodesToExport.Num() > 0)
+        {
+            FEdGraphUtilities::ExportNodesToText(NodesToExport, NativeText);
+        }
+        return NativeText;
+    }
+
+    static FString MakeTransferPackage(UBlueprint* Blueprint, const FAssetData& Asset, IAssetRegistry& AssetRegistry)
+    {
+        TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+        Root->SetStringField(TEXT("format"), TEXT("com.lyingtiger88.unreal-ubi"));
+        Root->SetNumberField(TEXT("packageVersion"), 1);
+
+        TSharedRef<FJsonObject> Producer = MakeShared<FJsonObject>();
+        Producer->SetStringField(TEXT("name"), TEXT("Unreal UBI"));
+        Producer->SetStringField(TEXT("version"), TEXT("0.2.0"));
+        Root->SetObjectField(TEXT("producer"), Producer);
+        Root->SetStringField(TEXT("engineVersion"), FEngineVersion::Current().ToString());
+
+        TSharedRef<FJsonObject> Source = MakeShared<FJsonObject>();
+        Source->SetStringField(TEXT("assetName"), Blueprint->GetName());
+        Source->SetStringField(TEXT("assetPath"), Asset.GetSoftObjectPath().ToString());
+        Source->SetStringField(TEXT("parentClassPath"),
+            Blueprint->ParentClass ? Blueprint->ParentClass->GetPathName() : FString());
+        Source->SetStringField(TEXT("blueprintType"), LexToString(static_cast<int32>(Blueprint->BlueprintType)));
+        Root->SetObjectField(TEXT("source"), Source);
+
+        TArray<UEdGraph*> Graphs;
+        Graphs.Append(Blueprint->UbergraphPages);
+        Graphs.Append(Blueprint->FunctionGraphs);
+        Graphs.Append(Blueprint->MacroGraphs);
+        Graphs.Append(Blueprint->DelegateSignatureGraphs);
+
+        TSet<UEdGraph*> SeenGraphs;
+        TArray<TSharedPtr<FJsonValue>> GraphsJson;
+        for (UEdGraph* Graph : Graphs)
+        {
+            if (!Graph || SeenGraphs.Contains(Graph)) continue;
+            SeenGraphs.Add(Graph);
+
+            TSharedRef<FJsonObject> GraphJson = MakeShared<FJsonObject>();
+            GraphJson->SetStringField(TEXT("name"), Graph->GetName());
+            GraphJson->SetStringField(TEXT("graphClassPath"), Graph->GetClass()->GetPathName());
+            GraphJson->SetStringField(TEXT("kind"), GetGraphKind(Blueprint, Graph));
+            GraphJson->SetStringField(TEXT("nativeText"), ExportGraphNativeText(Graph));
+            GraphsJson.Add(MakeShared<FJsonValueObject>(GraphJson));
+        }
+        Root->SetArrayField(TEXT("graphs"), GraphsJson);
+
+        TArray<TSharedPtr<FJsonValue>> VariablesJson;
+        for (const FBPVariableDescription& Variable : Blueprint->NewVariables)
+        {
+            TSharedRef<FJsonObject> VariableJson = MakeShared<FJsonObject>();
+            VariableJson->SetStringField(TEXT("name"), Variable.VarName.ToString());
+
+            TSharedRef<FJsonObject> PinTypeJson = MakeShared<FJsonObject>();
+            PinTypeJson->SetStringField(TEXT("category"), Variable.VarType.PinCategory.ToString());
+            PinTypeJson->SetStringField(TEXT("subcategory"), Variable.VarType.PinSubCategory.ToString());
+            PinTypeJson->SetStringField(TEXT("containerType"), LexToString(static_cast<int32>(Variable.VarType.ContainerType)));
+            PinTypeJson->SetBoolField(TEXT("isReference"), Variable.VarType.bIsReference);
+            PinTypeJson->SetBoolField(TEXT("isConst"), Variable.VarType.bIsConst);
+            PinTypeJson->SetBoolField(TEXT("isWeakPointer"), Variable.VarType.bIsWeakPointer);
+            if (Variable.VarType.PinSubCategoryObject.IsValid())
+            {
+                PinTypeJson->SetStringField(TEXT("subcategoryObjectPath"), Variable.VarType.PinSubCategoryObject->GetPathName());
+            }
+            VariableJson->SetObjectField(TEXT("pinType"), PinTypeJson);
+            VariableJson->SetStringField(TEXT("defaultValue"), Variable.DefaultValue);
+            VariableJson->SetStringField(TEXT("category"), Variable.Category.ToString());
+            VariablesJson.Add(MakeShared<FJsonValueObject>(VariableJson));
+        }
+        Root->SetArrayField(TEXT("variables"), VariablesJson);
+
+        TArray<TSharedPtr<FJsonValue>> ComponentsJson;
+        if (Blueprint->SimpleConstructionScript)
+        {
+            for (const USCS_Node* ComponentNode : Blueprint->SimpleConstructionScript->GetAllNodes())
+            {
+                if (!ComponentNode) continue;
+                TSharedRef<FJsonObject> ComponentJson = MakeShared<FJsonObject>();
+                ComponentJson->SetStringField(TEXT("variableName"), ComponentNode->GetVariableName().ToString());
+                ComponentJson->SetStringField(TEXT("componentClassPath"),
+                    ComponentNode->ComponentClass ? ComponentNode->ComponentClass->GetPathName() : FString());
+                ComponentsJson.Add(MakeShared<FJsonValueObject>(ComponentJson));
+            }
+        }
+        Root->SetArrayField(TEXT("components"), ComponentsJson);
+
+        TArray<FName> PackageDependencies;
+        AssetRegistry.GetDependencies(Asset.PackageName, PackageDependencies);
+        TArray<TSharedPtr<FJsonValue>> DependenciesJson;
+        for (const FName& Dependency : PackageDependencies)
+        {
+            TSharedRef<FJsonObject> DependencyJson = MakeShared<FJsonObject>();
+            DependencyJson->SetStringField(TEXT("objectPath"), Dependency.ToString());
+            DependencyJson->SetStringField(TEXT("kind"), TEXT("unknown"));
+            DependenciesJson.Add(MakeShared<FJsonValueObject>(DependencyJson));
+        }
+        Root->SetArrayField(TEXT("dependencies"), DependenciesJson);
+
+        TArray<TSharedPtr<FJsonValue>> Diagnostics;
+        TSharedRef<FJsonObject> Diagnostic = MakeShared<FJsonObject>();
+        Diagnostic->SetStringField(TEXT("severity"), TEXT("warning"));
+        Diagnostic->SetStringField(TEXT("code"), TEXT("initial_graph_scope"));
+        Diagnostic->SetStringField(TEXT("message"),
+            TEXT("This initial package exports the Blueprint graph collections currently enumerated by UBI. Specialized and nested graph families require additional support."));
+        Diagnostic->SetStringField(TEXT("subject"), Blueprint->GetPathName());
+        Diagnostics.Add(MakeShared<FJsonValueObject>(Diagnostic));
+        Root->SetArrayField(TEXT("diagnostics"), Diagnostics);
+
+        FString Output;
+        const TSharedRef<TJsonWriter<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>> Writer =
+            TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&Output);
+        FJsonSerializer::Serialize(Root, Writer);
+        return Output;
     }
 
     static TSharedRef<FJsonObject> MakeBlueprintJson(UBlueprint* Blueprint, const FAssetData& Asset, IAssetRegistry& AssetRegistry)
@@ -274,13 +414,15 @@ private:
             return;
         }
 
-        ShowBlueprintWindow(Blueprint, Output);
+        const FString TransferPackage = UnrealUBI::MakeTransferPackage(Blueprint, Asset, AssetRegistryModule.Get());
+        ShowBlueprintWindow(Blueprint, Output, TransferPackage);
     }
 
-    void ShowBlueprintWindow(UBlueprint* Blueprint, const FString& Output)
+    void ShowBlueprintWindow(UBlueprint* Blueprint, const FString& Output, const FString& TransferPackage)
     {
         const FString WindowTitle = FString::Printf(TEXT("UBI - %s"), *Blueprint->GetName());
         const FString ClipboardText = Output;
+        const FString TransferClipboardText = TransferPackage;
 
         TSharedRef<SWindow> Window = SNew(SWindow)
             .Title(FText::FromString(WindowTitle))
@@ -324,6 +466,19 @@ private:
                     .OnClicked_Lambda([ClipboardText]()
                     {
                         FPlatformApplicationMisc::ClipboardCopy(*ClipboardText);
+                        return FReply::Handled();
+                    })
+                ]
+                + SVerticalBox::Slot()
+                .AutoHeight()
+                .HAlign(HAlign_Right)
+                .Padding(4.0f)
+                [
+                    SNew(SButton)
+                    .Text(FText::FromString(TEXT("Copy UBI Transfer Package")))
+                    .OnClicked_Lambda([TransferClipboardText]()
+                    {
+                        FPlatformApplicationMisc::ClipboardCopy(*TransferClipboardText);
                         return FReply::Handled();
                     })
                 ]
