@@ -129,6 +129,16 @@ namespace UnrealUBI
         {
             FEdGraphUtilities::ExportNodesToText(NodesToExport, NativeText);
         }
+
+        // Match the editor's copy lifecycle so nodes with temporary copy state
+        // (including nested graph ownership) are restored after serialization.
+        for (UObject* Object : NodesToExport)
+        {
+            if (UEdGraphNode* Node = Cast<UEdGraphNode>(Object))
+            {
+                Node->PostCopyNode();
+            }
+        }
         return NativeText;
     }
 
@@ -187,7 +197,7 @@ namespace UnrealUBI
             PinTypeJson->SetBoolField(TEXT("isReference"), Variable.VarType.bIsReference);
             PinTypeJson->SetBoolField(TEXT("isConst"), Variable.VarType.bIsConst);
             PinTypeJson->SetBoolField(TEXT("isWeakPointer"), Variable.VarType.bIsWeakPointer);
-            if (Variable.VarType.PinSubCategoryObject.IsValid())
+            if (Variable.VarType.PinSubCategoryObject != nullptr)
             {
                 PinTypeJson->SetStringField(TEXT("subcategoryObjectPath"), Variable.VarType.PinSubCategoryObject->GetPathName());
             }
