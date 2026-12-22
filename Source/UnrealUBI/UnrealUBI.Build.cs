@@ -27,7 +27,8 @@ public class UnrealUBI : ModuleRules
                 "ApplicationCore",
                 "Slate",
                 "SlateCore",
-                "ToolMenus"
+                "ToolMenus",
+                "DesktopPlatform"
             });
     }
 }
