@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lyingtiger88/Unreal-UBI/blob/main/Schemas/ubi-interchange-v1.schema.json",
+  "title": "Unreal UBI Interchange Package v1",
+  "type": "object",
+  "required": [
+    "format",
+    "packageVersion",
+    "producer",
+    "engineVersion",
+    "source",
+    "graphs",
+    "variables",
+    "components",
+    "dependencies",
+    "diagnostics"
+  ],
+  "properties": {
+    "format": {
+      "const": "com.lyingtiger88.unreal-ubi"
+    },
+    "packageVersion": {
+      "const": 1
+    },
+    "producer": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "Unreal UBI"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "engineVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "assetName",
+        "assetPath",
+        "parentClassPath",
+        "blueprintType"
+      ],
+      "properties": {
+        "assetName": {
+          "type": "string"
+        },
+        "assetPath": {
+          "type": "string"
+        },
+        "parentClassPath": {
+          "type": "string"
+        },
+        "blueprintType": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "graphs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "graphClassPath",
+          "kind",
+          "nativeText"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "graphClassPath": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "event",
+              "function",
+              "macro",
+              "delegate",
+              "construction",
+              "animation",
+              "state_machine",
+              "other"
+            ]
+          },
+          "nativeText": {
+            "type": "string"
+          },
+          "flags": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "summary": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "pinType"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "pinType": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "defaultValue": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "flags": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "variableName",
+          "componentClassPath"
+        ],
+        "properties": {
+          "variableName": {
+            "type": "string"
+          },
+          "componentClassPath": {
+            "type": "string"
+          },
+          "parentVariableName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isSceneComponent": {
+            "type": "boolean"
+          },
+          "templateProperties": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "objectPath",
+          "kind"
+        ],
+        "properties": {
+          "objectPath": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "hard",
+              "soft",
+              "class",
+              "struct",
+              "enum",
+              "asset",
+              "unknown"
+            ]
+          },
+          "resolved": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "remappedPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "severity",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
