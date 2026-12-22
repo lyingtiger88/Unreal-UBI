@@ -6,6 +6,8 @@
 #include "ToolMenuEntry.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "DesktopPlatformModule.h"
+#include "IDesktopPlatform.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/SBoxPanel.h"
@@ -130,15 +132,6 @@ namespace UnrealUBI
             FEdGraphUtilities::ExportNodesToText(NodesToExport, NativeText);
         }
 
-        // Match the editor's copy lifecycle so nodes with temporary copy state
-        // (including nested graph ownership) are restored after serialization.
-        for (UObject* Object : NodesToExport)
-        {
-            if (UEdGraphNode* Node = Cast<UEdGraphNode>(Object))
-            {
-                Node->PostCopyNode();
-            }
-        }
         return NativeText;
     }
 
@@ -250,6 +243,57 @@ namespace UnrealUBI
             TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&Output);
         FJsonSerializer::Serialize(Root, Writer);
         return Output;
+    }
+
+    static bool SaveTransferPackageToFile(const FString& TransferPackage, const FString& SuggestedName)
+    {
+        IDesktopPlatform* DesktopPlatform = FDesktopPlatformModule::Get();
+        if (!DesktopPlatform)
+        {
+            UE_LOG(LogUnrealUBI, Error, TEXT("UBI: Desktop platform service is unavailable."));
+            return false;
+        }
+
+        const void* ParentWindowHandle =
+            FSlateApplication::Get().FindBestParentWindowHandleForDialogs(nullptr);
+
+        const FString DefaultDirectory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("UBI"), TEXT("Exports"));
+        const FString FileTypes = TEXT("Unreal UBI Package (*.ubi.json)|*.ubi.json|JSON files (*.json)|*.json");
+
+        TArray<FString> SelectedFiles;
+        const bool bSelected = DesktopPlatform->SaveFileDialog(
+            ParentWindowHandle,
+            TEXT("Export Unreal UBI Transfer Package"),
+            DefaultDirectory,
+            SuggestedName + TEXT(".ubi.json"),
+            FileTypes,
+            EFileDialogFlags::None,
+            SelectedFiles);
+
+        if (!bSelected || SelectedFiles.Num() == 0)
+        {
+            return false;
+        }
+
+        const FString OutputPath = SelectedFiles[0];
+        const FString OutputDirectory = FPaths::GetPath(OutputPath);
+        if (!IFileManager::Get().DirectoryExists(*OutputDirectory))
+        {
+            IFileManager::Get().MakeDirectory(*OutputDirectory, true);
+        }
+
+        if (!FFileHelper::SaveStringToFile(
+            TransferPackage,
+            *OutputPath,
+            FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+        {
+            UE_LOG(LogUnrealUBI, Error, TEXT("UBI: Failed to save transfer package: %s"), *OutputPath);
+            return false;
+        }
+
+        UE_LOG(LogUnrealUBI, Display, TEXT("UBI: Transfer package exported: %s (%d characters)."),
+            *OutputPath, TransferPackage.Len());
+        return true;
     }
 
     static TSharedRef<FJsonObject> MakeBlueprintJson(UBlueprint* Blueprint, const FAssetData& Asset, IAssetRegistry& AssetRegistry)
@@ -489,6 +533,19 @@ private:
                     .OnClicked_Lambda([TransferClipboardText]()
                     {
                         FPlatformApplicationMisc::ClipboardCopy(*TransferClipboardText);
+                        return FReply::Handled();
+                    })
+                ]
+                + SVerticalBox::Slot()
+                .AutoHeight()
+                .HAlign(HAlign_Right)
+                .Padding(4.0f)
+                [
+                    SNew(SButton)
+                    .Text(FText::FromString(TEXT("Export UBI Package to File")))
+                    .OnClicked_Lambda([TransferClipboardText, BlueprintName = Blueprint->GetName()]()
+                    {
+                        UnrealUBI::SaveTransferPackageToFile(TransferClipboardText, BlueprintName);
                         return FReply::Handled();
                     })
                 ]
