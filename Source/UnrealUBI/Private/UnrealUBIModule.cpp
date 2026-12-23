@@ -525,7 +525,7 @@ private:
         FString Report;
         auto AddLine = [&Report](const FString& Line)
         {
-            Report += Line + TEXT("\\n");
+            Report += Line + TEXT("\n");
         };
 
         FString Format;
@@ -593,7 +593,6 @@ private:
             else
             {
                 AddLine(FString::Printf(TEXT("Parent class: %s"), *ParentClassPath));
-                ++WarningCount; // Resolution is intentionally deferred to the non-mutating dependency preflight phase.
                 AddLine(TEXT("[INFO] Parent-class resolution has not been attempted."));
             }
         }
@@ -601,7 +600,6 @@ private:
         const TArray<TSharedPtr<FJsonValue>>* Graphs = nullptr;
         int32 GraphCount = 0;
         int32 EmptyGraphCount = 0;
-        int32 UnsupportedGraphKindCount = 0;
         int64 NativeTextBytes = 0;
         TSet<FString> GraphNames;
 
@@ -668,7 +666,6 @@ private:
 
                 if (!bKnownKind)
                 {
-                    ++UnsupportedGraphKindCount;
                     AddLine(FString::Printf(TEXT("[WARNING] Unknown graph kind '%s' on %s."),
                         *GraphKind, *GraphName));
                     ++WarningCount;
