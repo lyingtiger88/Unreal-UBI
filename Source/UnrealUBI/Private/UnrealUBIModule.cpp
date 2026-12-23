@@ -800,19 +800,6 @@ private:
                     .IsReadOnly(true)
                     .AutoWrapText(true)
                 ]
-                + SVerticalBox::Slot()
-                .AutoHeight()
-                .HAlign(HAlign_Right)
-                .Padding(4.0f)
-                [
-                    SNew(SButton)
-                    .Text(FText::FromString(TEXT("Close")))
-                    .OnClicked_Lambda([ReportWindow]()
-                    {
-                        FSlateApplication::Get().RequestDestroyWindow(ReportWindow);
-                        return FReply::Handled();
-                    })
-                ]
             ]);
 
         FSlateApplication::Get().AddWindow(ReportWindow);
