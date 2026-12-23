@@ -472,6 +472,354 @@ private:
         ShowBlueprintWindow(Blueprint, Output, TransferPackage);
     }
 
+
+    void ValidateTransferPackage()
+    {
+        IDesktopPlatform* DesktopPlatform = FDesktopPlatformModule::Get();
+        if (!DesktopPlatform)
+        {
+            UE_LOG(LogUnrealUBI, Error, TEXT("UBI: Desktop platform service is unavailable."));
+            return;
+        }
+
+        const void* ParentWindowHandle =
+            FSlateApplication::Get().FindBestParentWindowHandleForDialogs(nullptr);
+
+        TArray<FString> SelectedFiles;
+        const bool bSelected = DesktopPlatform->OpenFileDialog(
+            ParentWindowHandle,
+            TEXT("Select Unreal UBI Transfer Package"),
+            FPaths::ProjectSavedDir(),
+            FString(),
+            TEXT("Unreal UBI Package (*.ubi.json)|*.ubi.json|JSON files (*.json)|*.json"),
+            EFileDialogFlags::None,
+            SelectedFiles);
+
+        if (!bSelected || SelectedFiles.Num() == 0)
+        {
+            return;
+        }
+
+        FString JsonText;
+        if (!FFileHelper::LoadFileToString(JsonText, *SelectedFiles[0]))
+        {
+            UE_LOG(LogUnrealUBI, Error, TEXT("UBI: Could not read package file: %s"), *SelectedFiles[0]);
+            return;
+        }
+
+        TSharedPtr<FJsonObject> Root;
+        const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonText);
+        if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+        {
+            UE_LOG(LogUnrealUBI, Error, TEXT("UBI: The selected file is not valid JSON."));
+            return;
+        }
+
+        int32 ErrorCount = 0;
+        int32 WarningCount = 0;
+        FString Report;
+        auto AddLine = [&Report](const FString& Line)
+        {
+            Report += Line + TEXT("\\n");
+        };
+
+        FString Format;
+        if (!Root->TryGetStringField(TEXT("format"), Format) ||
+            Format != TEXT("com.lyingtiger88.unreal-ubi"))
+        {
+            AddLine(TEXT("[ERROR] Unsupported or missing package format."));
+            ++ErrorCount;
+        }
+        else
+        {
+            AddLine(FString::Printf(TEXT("[OK] Format: %s"), *Format));
+        }
+
+        double PackageVersion = 0.0;
+        if (!Root->TryGetNumberField(TEXT("packageVersion"), PackageVersion) ||
+            FMath::FloorToDouble(PackageVersion) != 1.0)
+        {
+            AddLine(TEXT("[ERROR] Unsupported or missing package version. Expected version 1."));
+            ++ErrorCount;
+        }
+        else
+        {
+            AddLine(TEXT("[OK] Package version: 1"));
+        }
+
+        FString PackageEngineVersion;
+        Root->TryGetStringField(TEXT("engineVersion"), PackageEngineVersion);
+        const FString CurrentEngineVersion = FEngineVersion::Current().ToString();
+        if (PackageEngineVersion.IsEmpty())
+        {
+            AddLine(TEXT("[ERROR] Missing engineVersion."));
+            ++ErrorCount;
+        }
+        else if (PackageEngineVersion != CurrentEngineVersion)
+        {
+            AddLine(FString::Printf(TEXT("[WARNING] Engine version differs. Package: %s | Current: %s"),
+                *PackageEngineVersion, *CurrentEngineVersion));
+            ++WarningCount;
+        }
+        else
+        {
+            AddLine(FString::Printf(TEXT("[OK] Engine version: %s"), *PackageEngineVersion));
+        }
+
+        const TSharedPtr<FJsonObject>* SourceObject = nullptr;
+        FString AssetName;
+        FString ParentClassPath;
+        if (!Root->TryGetObjectField(TEXT("source"), SourceObject) ||
+            !SourceObject || !SourceObject->IsValid())
+        {
+            AddLine(TEXT("[ERROR] Missing source descriptor."));
+            ++ErrorCount;
+        }
+        else
+        {
+            (*SourceObject)->TryGetStringField(TEXT("assetName"), AssetName);
+            (*SourceObject)->TryGetStringField(TEXT("parentClassPath"), ParentClassPath);
+            AddLine(FString::Printf(TEXT("Source Blueprint: %s"), *AssetName));
+            if (ParentClassPath.IsEmpty())
+            {
+                AddLine(TEXT("[ERROR] Missing parent class path."));
+                ++ErrorCount;
+            }
+            else
+            {
+                AddLine(FString::Printf(TEXT("Parent class: %s"), *ParentClassPath));
+                ++WarningCount; // Resolution is intentionally deferred to the non-mutating dependency preflight phase.
+                AddLine(TEXT("[INFO] Parent-class resolution has not been attempted."));
+            }
+        }
+
+        const TArray<TSharedPtr<FJsonValue>>* Graphs = nullptr;
+        int32 GraphCount = 0;
+        int32 EmptyGraphCount = 0;
+        int32 UnsupportedGraphKindCount = 0;
+        int64 NativeTextBytes = 0;
+        TSet<FString> GraphNames;
+
+        if (!Root->TryGetArrayField(TEXT("graphs"), Graphs) || !Graphs)
+        {
+            AddLine(TEXT("[ERROR] Missing graphs array."));
+            ++ErrorCount;
+        }
+        else
+        {
+            GraphCount = Graphs->Num();
+            for (const TSharedPtr<FJsonValue>& GraphValue : *Graphs)
+            {
+                const TSharedPtr<FJsonObject> GraphObject = GraphValue.IsValid() ? GraphValue->AsObject() : nullptr;
+                if (!GraphObject.IsValid())
+                {
+                    AddLine(TEXT("[ERROR] A graph entry is not a JSON object."));
+                    ++ErrorCount;
+                    continue;
+                }
+
+                FString GraphName;
+                FString GraphKind;
+                FString NativeText;
+                GraphObject->TryGetStringField(TEXT("name"), GraphName);
+                GraphObject->TryGetStringField(TEXT("kind"), GraphKind);
+                GraphObject->TryGetStringField(TEXT("nativeText"), NativeText);
+
+                if (GraphName.IsEmpty())
+                {
+                    AddLine(TEXT("[ERROR] A graph has no name."));
+                    ++ErrorCount;
+                }
+                else if (GraphNames.Contains(GraphName))
+                {
+                    AddLine(FString::Printf(TEXT("[ERROR] Duplicate graph name: %s"), *GraphName));
+                    ++ErrorCount;
+                }
+                else
+                {
+                    GraphNames.Add(GraphName);
+                }
+
+                if (NativeText.IsEmpty())
+                {
+                    ++EmptyGraphCount;
+                    AddLine(FString::Printf(TEXT("[ERROR] Graph has an empty nativeText payload: %s"), *GraphName));
+                    ++ErrorCount;
+                }
+                else
+                {
+                    NativeTextBytes += NativeText.GetCharArray().Num() > 0
+                        ? static_cast<int64>(FTCHARToUTF8(*NativeText).Length())
+                        : 0;
+                }
+
+                const bool bKnownKind =
+                    GraphKind == TEXT("event") ||
+                    GraphKind == TEXT("function") ||
+                    GraphKind == TEXT("macro") ||
+                    GraphKind == TEXT("delegate") ||
+                    GraphKind == TEXT("construction") ||
+                    GraphKind == TEXT("animation") ||
+                    GraphKind == TEXT("state_machine") ||
+                    GraphKind == TEXT("other");
+
+                if (!bKnownKind)
+                {
+                    ++UnsupportedGraphKindCount;
+                    AddLine(FString::Printf(TEXT("[WARNING] Unknown graph kind '%s' on %s."),
+                        *GraphKind, *GraphName));
+                    ++WarningCount;
+                }
+            }
+
+            AddLine(FString::Printf(TEXT("Graphs: %d | Empty payloads: %d | Native text: %.2f MB"),
+                GraphCount, EmptyGraphCount, static_cast<double>(NativeTextBytes) / (1024.0 * 1024.0)));
+        }
+
+        const TArray<TSharedPtr<FJsonValue>>* Variables = nullptr;
+        int32 VariableCount = 0;
+        if (Root->TryGetArrayField(TEXT("variables"), Variables) && Variables)
+        {
+            VariableCount = Variables->Num();
+            TSet<FString> VariableNames;
+            for (const TSharedPtr<FJsonValue>& VariableValue : *Variables)
+            {
+                const TSharedPtr<FJsonObject> VariableObject =
+                    VariableValue.IsValid() ? VariableValue->AsObject() : nullptr;
+                FString VariableName;
+                if (!VariableObject.IsValid() ||
+                    !VariableObject->TryGetStringField(TEXT("name"), VariableName) ||
+                    VariableName.IsEmpty())
+                {
+                    AddLine(TEXT("[ERROR] A variable entry is malformed or has no name."));
+                    ++ErrorCount;
+                }
+                else if (VariableNames.Contains(VariableName))
+                {
+                    AddLine(FString::Printf(TEXT("[ERROR] Duplicate variable name: %s"), *VariableName));
+                    ++ErrorCount;
+                }
+                else
+                {
+                    VariableNames.Add(VariableName);
+                }
+            }
+        }
+        else
+        {
+            AddLine(TEXT("[ERROR] Missing variables array."));
+            ++ErrorCount;
+        }
+
+        const TArray<TSharedPtr<FJsonValue>>* Components = nullptr;
+        const int32 ComponentCount =
+            Root->TryGetArrayField(TEXT("components"), Components) && Components ? Components->Num() : 0;
+        if (!Components)
+        {
+            AddLine(TEXT("[ERROR] Missing components array."));
+            ++ErrorCount;
+        }
+
+        const TArray<TSharedPtr<FJsonValue>>* Dependencies = nullptr;
+        const int32 DependencyCount =
+            Root->TryGetArrayField(TEXT("dependencies"), Dependencies) && Dependencies ? Dependencies->Num() : 0;
+        if (!Dependencies)
+        {
+            AddLine(TEXT("[ERROR] Missing dependencies array."));
+            ++ErrorCount;
+        }
+
+        const TArray<TSharedPtr<FJsonValue>>* Diagnostics = nullptr;
+        const int32 DiagnosticCount =
+            Root->TryGetArrayField(TEXT("diagnostics"), Diagnostics) && Diagnostics ? Diagnostics->Num() : 0;
+        if (!Diagnostics)
+        {
+            AddLine(TEXT("[ERROR] Missing diagnostics array."));
+            ++ErrorCount;
+        }
+        else
+        {
+            for (const TSharedPtr<FJsonValue>& DiagnosticValue : *Diagnostics)
+            {
+                const TSharedPtr<FJsonObject> DiagnosticObject =
+                    DiagnosticValue.IsValid() ? DiagnosticValue->AsObject() : nullptr;
+                FString Severity;
+                FString Code;
+                FString Message;
+                if (DiagnosticObject.IsValid())
+                {
+                    DiagnosticObject->TryGetStringField(TEXT("severity"), Severity);
+                    DiagnosticObject->TryGetStringField(TEXT("code"), Code);
+                    DiagnosticObject->TryGetStringField(TEXT("message"), Message);
+                    if (Severity == TEXT("error"))
+                    {
+                        ++ErrorCount;
+                    }
+                    else if (Severity == TEXT("warning"))
+                    {
+                        ++WarningCount;
+                    }
+                    AddLine(FString::Printf(TEXT("[PACKAGE %s] %s: %s"),
+                        *Severity.ToUpper(), *Code, *Message));
+                }
+                else
+                {
+                    AddLine(TEXT("[ERROR] A diagnostic entry is malformed."));
+                    ++ErrorCount;
+                }
+            }
+        }
+
+        AddLine(FString::Printf(TEXT("Variables: %d | Components: %d | Dependencies: %d | Diagnostics: %d"),
+            VariableCount, ComponentCount, DependencyCount, DiagnosticCount));
+        AddLine(FString::Printf(TEXT("Preflight result: %s | Errors: %d | Warnings: %d"),
+            ErrorCount == 0 ? TEXT("STRUCTURALLY VALID") : TEXT("BLOCKED"),
+            ErrorCount, WarningCount));
+        AddLine(TEXT(""));
+        AddLine(TEXT("This is a read-only structural check. No Blueprint asset was created or modified."));
+        AddLine(TEXT("Class/dependency resolution and native graph import are separate subsequent stages."));
+
+        TSharedRef<SWindow> ReportWindow = SNew(SWindow)
+            .Title(FText::FromString(TEXT("UBI - Package Preflight")))
+            .ClientSize(FVector2D(850.0f, 650.0f))
+            .SupportsMaximize(true)
+            .SupportsMinimize(true);
+
+        ReportWindow->SetContent(
+            SNew(SBorder)
+            .Padding(8.0f)
+            .BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder")))
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot()
+                .FillHeight(1.0f)
+                .Padding(4.0f)
+                [
+                    SNew(SMultiLineEditableTextBox)
+                    .Text(FText::FromString(Report))
+                    .IsReadOnly(true)
+                    .AutoWrapText(true)
+                ]
+                + SVerticalBox::Slot()
+                .AutoHeight()
+                .HAlign(HAlign_Right)
+                .Padding(4.0f)
+                [
+                    SNew(SButton)
+                    .Text(FText::FromString(TEXT("Close")))
+                    .OnClicked_Lambda([ReportWindow]()
+                    {
+                        FSlateApplication::Get().RequestDestroyWindow(ReportWindow);
+                        return FReply::Handled();
+                    })
+                ]
+            ]);
+
+        FSlateApplication::Get().AddWindow(ReportWindow);
+        UE_LOG(LogUnrealUBI, Display, TEXT("UBI: Package preflight completed. Errors: %d, Warnings: %d."),
+            ErrorCount, WarningCount);
+    }
+
     void ShowBlueprintWindow(UBlueprint* Blueprint, const FString& Output, const FString& TransferPackage)
     {
         const FString WindowTitle = FString::Printf(TEXT("UBI - %s"), *Blueprint->GetName());
@@ -536,6 +884,20 @@ private:
                         return FReply::Handled();
                     })
                 ]
+                + SVerticalBox::Slot()
+                .AutoHeight()
+                .HAlign(HAlign_Right)
+                .Padding(4.0f)
+                [
+                    SNew(SButton)
+                    .Text(FText::FromString(TEXT("Validate UBI Package")))
+                    .OnClicked_Lambda([this]()
+                    {
+                        ValidateTransferPackage();
+                        return FReply::Handled();
+                    })
+                ]
+
                 + SVerticalBox::Slot()
                 .AutoHeight()
                 .HAlign(HAlign_Right)
