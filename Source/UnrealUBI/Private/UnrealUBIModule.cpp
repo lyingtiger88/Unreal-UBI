@@ -537,7 +537,7 @@ private:
 
         double PackageVersion = 0.0;
         if (!Root->TryGetNumberField(TEXT("packageVersion"), PackageVersion) ||
-            FMath::FloorToDouble(PackageVersion) != 1.0)
+            PackageVersion != 1.0)
         {
             AddLine(TEXT("[ERROR] Unsupported or missing package version. Expected version 1."));
             ++ErrorCount;
@@ -648,9 +648,7 @@ private:
                 }
                 else
                 {
-                    NativeTextBytes += NativeText.GetCharArray().Num() > 0
-                        ? static_cast<int64>(FTCHARToUTF8(*NativeText).Length())
-                        : 0;
+                    NativeTextBytes += static_cast<int64>(FTCHARToUTF8(*NativeText).Length());
                 }
 
                 const bool bKnownKind =
