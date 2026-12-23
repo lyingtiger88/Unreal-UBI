@@ -258,6 +258,11 @@ namespace UnrealUBI
             FSlateApplication::Get().FindBestParentWindowHandleForDialogs(nullptr);
 
         const FString DefaultDirectory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("UBI"), TEXT("Exports"));
+        if (!IFileManager::Get().DirectoryExists(*DefaultDirectory))
+        {
+            IFileManager::Get().MakeDirectory(*DefaultDirectory, true);
+        }
+
         const FString FileTypes = TEXT("Unreal UBI Package (*.ubi.json)|*.ubi.json|JSON files (*.json)|*.json");
 
         TArray<FString> SelectedFiles;
