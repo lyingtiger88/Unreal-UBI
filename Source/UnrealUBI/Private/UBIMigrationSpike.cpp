@@ -133,19 +133,22 @@ namespace UnrealUBI
                     break;
                 }
 
-                Visited.Add(Dependency);
-                Queue.Add(Dependency);
-
                 const FString DependencyPath = Dependency.ToString();
                 const FString DependencyMount = GetMountRoot(DependencyPath);
-                if (DependencyPath.StartsWith(TEXT("/Game/")) || RootMounts.Contains(DependencyMount))
+                const bool bIsPackageableContent =
+                    DependencyPath.StartsWith(TEXT("/Game/")) || RootMounts.Contains(DependencyMount);
+
+                if (bIsPackageableContent)
                 {
-                    // Include project content and dependencies belonging to a selected
-                    // plugin mount. Other plugin/engine mounts remain explicit requirements.
+                    Visited.Add(Dependency);
+                    Queue.Add(Dependency);
                     AllDependenciesToMigrate.Add(Dependency);
                 }
                 else
                 {
+                    // Record external mounts as requirements, but do not recursively
+                    // scan their entire dependency graphs. Doing so can pull huge,
+                    // unrelated Engine/plugin graphs into this root's scan.
                     ExcludedDependencies.Add(Dependency);
                 }
             }
@@ -179,7 +182,7 @@ namespace UnrealUBI
         MigrationOptions.AssetConflict = EAssetMigrationConflict::Cancel;
 
         UE_LOG(LogUBIMigrationSpike, Display,
-            TEXT("Starting migration spike: %d roots, %d project dependencies, %d external requirements. Destination: %s"),
+            TEXT("Starting migration spike: %d roots, %d packageable dependencies, %d external requirements. Destination: %s"),
             RootPackages.Num(), AllDependenciesToMigrate.Num(), ExcludedDependencies.Num(), *StagingContent);
 
         AssetTools.MigratePackages(
