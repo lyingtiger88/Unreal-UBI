@@ -34,6 +34,8 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "Dom/JsonObject.h"
+#include "UObject/UObjectGlobals.h"
+#include "UObject/Package.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogUnrealUBI, Log, All);
 
@@ -216,17 +218,122 @@ namespace UnrealUBI
         }
         Root->SetArrayField(TEXT("components"), ComponentsJson);
 
-        TArray<FName> PackageDependencies;
-        AssetRegistry.GetDependencies(Asset.PackageName, PackageDependencies);
-        TArray<TSharedPtr<FJsonValue>> DependenciesJson;
-        for (const FName& Dependency : PackageDependencies)
+        // Export the transitive hard/soft package dependency closure. This captures
+        // animation assets, skeletons, meshes, materials, audio, data assets, plugins,
+        // and other referenced packages instead of only the first dependency layer.
+        struct FQueuedDependency
         {
+            FName PackageName;
+            FString Kind;
+            int32 Depth = 1;
+        };
+
+        TArray<FQueuedDependency> DependencyQueue;
+        TMap<FName, FQueuedDependency> UniqueDependencies;
+        TSet<FName> VisitedPackages;
+        VisitedPackages.Add(Asset.PackageName);
+        DependencyQueue.Add({ Asset.PackageName, TEXT("root"), 0 });
+
+        int32 QueueIndex = 0;
+        bool bDependencyLimitReached = false;
+        const int32 MaxDependencyPackages = 10000;
+        const int32 MaxDependencyDepth = 64;
+
+        while (QueueIndex < DependencyQueue.Num())
+        {
+            const FQueuedDependency Current = DependencyQueue[QueueIndex++];
+            if (Current.Depth >= MaxDependencyDepth)
+            {
+                continue;
+            }
+
+            FAssetRegistryDependencyOptions HardOptions;
+            HardOptions.bIncludeHardPackageReferences = true;
+            HardOptions.bIncludeSoftPackageReferences = false;
+            HardOptions.bIncludeGamePackageReferences = true;
+            HardOptions.bIncludeEditorOnlyPackageReferences = true;
+
+            FAssetRegistryDependencyOptions SoftOptions;
+            SoftOptions.bIncludeHardPackageReferences = false;
+            SoftOptions.bIncludeSoftPackageReferences = true;
+            SoftOptions.bIncludeGamePackageReferences = true;
+            SoftOptions.bIncludeEditorOnlyPackageReferences = true;
+
+            TArray<FName> HardDependencies;
+            TArray<FName> SoftDependencies;
+            AssetRegistry.GetDependencies(Current.PackageName, HardDependencies, HardOptions);
+            AssetRegistry.GetDependencies(Current.PackageName, SoftDependencies, SoftOptions);
+
+            auto EnqueueDependency = [&](const FName& Dependency, const TCHAR* Kind)
+            {
+                if (Dependency.IsNone() || VisitedPackages.Contains(Dependency))
+                {
+                    if (UniqueDependencies.Contains(Dependency) && FCString::Stricmp(Kind, TEXT("hard")) == 0)
+                    {
+                        UniqueDependencies[Dependency].Kind = TEXT("hard");
+                    }
+                    return;
+                }
+
+                if (UniqueDependencies.Num() >= MaxDependencyPackages)
+                {
+                    bDependencyLimitReached = true;
+                    return;
+                }
+
+                FQueuedDependency Entry;
+                Entry.PackageName = Dependency;
+                Entry.Kind = Kind;
+                Entry.Depth = Current.Depth + 1;
+                UniqueDependencies.Add(Dependency, Entry);
+                VisitedPackages.Add(Dependency);
+                DependencyQueue.Add(Entry);
+            };
+
+            for (const FName& Dependency : HardDependencies)
+            {
+                EnqueueDependency(Dependency, TEXT("hard"));
+            }
+            for (const FName& Dependency : SoftDependencies)
+            {
+                EnqueueDependency(Dependency, TEXT("soft"));
+            }
+        }
+
+        TArray<TSharedPtr<FJsonValue>> DependenciesJson;
+        for (const TPair<FName, FQueuedDependency>& DependencyPair : UniqueDependencies)
+        {
+            const FQueuedDependency& Dependency = DependencyPair.Value;
             TSharedRef<FJsonObject> DependencyJson = MakeShared<FJsonObject>();
-            DependencyJson->SetStringField(TEXT("objectPath"), Dependency.ToString());
-            DependencyJson->SetStringField(TEXT("kind"), TEXT("unknown"));
+            DependencyJson->SetStringField(TEXT("objectPath"), Dependency.PackageName.ToString());
+            DependencyJson->SetStringField(TEXT("kind"), Dependency.Kind);
+            DependencyJson->SetNumberField(TEXT("depth"), Dependency.Depth);
+
+            TArray<FAssetData> DependencyAssets;
+            AssetRegistry.GetAssetsByPackageName(Dependency.PackageName, DependencyAssets, false, false);
+            TArray<TSharedPtr<FJsonValue>> AssetPaths;
+            TArray<TSharedPtr<FJsonValue>> AssetClassPaths;
+            for (const FAssetData& DependencyAsset : DependencyAssets)
+            {
+                AssetPaths.Add(MakeShared<FJsonValueString>(DependencyAsset.GetSoftObjectPath().ToString()));
+                AssetClassPaths.Add(MakeShared<FJsonValueString>(DependencyAsset.AssetClassPath.ToString()));
+            }
+            DependencyJson->SetArrayField(TEXT("assetPaths"), AssetPaths);
+            DependencyJson->SetArrayField(TEXT("assetClassPaths"), AssetClassPaths);
             DependenciesJson.Add(MakeShared<FJsonValueObject>(DependencyJson));
         }
         Root->SetArrayField(TEXT("dependencies"), DependenciesJson);
+
+        if (bDependencyLimitReached)
+        {
+            TSharedRef<FJsonObject> LimitDiagnostic = MakeShared<FJsonObject>();
+            LimitDiagnostic->SetStringField(TEXT("severity"), TEXT("warning"));
+            LimitDiagnostic->SetStringField(TEXT("code"), TEXT("dependency_scan_limit"));
+            LimitDiagnostic->SetStringField(TEXT("message"),
+                TEXT("The transitive dependency scan reached its safety limit. The package dependency list may be incomplete."));
+            LimitDiagnostic->SetStringField(TEXT("subject"), Blueprint->GetPathName());
+            Diagnostics.Add(MakeShared<FJsonValueObject>(LimitDiagnostic));
+        }
 
         TArray<TSharedPtr<FJsonValue>> Diagnostics;
         TSharedRef<FJsonObject> Diagnostic = MakeShared<FJsonObject>();
@@ -711,6 +818,57 @@ private:
             ++ErrorCount;
         }
 
+        FAssetRegistryModule& AssetRegistryModule =
+            FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+        IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
+
+        auto ResolveClassPath = [](const FString& ClassPath) -> UClass*
+        {
+            if (ClassPath.IsEmpty()) return nullptr;
+            return StaticLoadClass(UObject::StaticClass(), nullptr, *ClassPath);
+        };
+
+        if (!ParentClassPath.IsEmpty())
+        {
+            if (ResolveClassPath(ParentClassPath))
+            {
+                AddLine(TEXT("[RESOLVED] Parent class is available in the destination project."));
+            }
+            else
+            {
+                AddLine(FString::Printf(TEXT("[ERROR] Parent class could not be resolved: %s"), *ParentClassPath));
+                ++ErrorCount;
+            }
+        }
+
+        int32 ResolvedGraphClasses = 0;
+        int32 MissingGraphClasses = 0;
+        if (Graphs)
+        {
+            for (const TSharedPtr<FJsonValue>& GraphValue : *Graphs)
+            {
+                const TSharedPtr<FJsonObject> GraphObject = GraphValue.IsValid() ? GraphValue->AsObject() : nullptr;
+                FString GraphName;
+                FString GraphClassPath;
+                if (!GraphObject.IsValid()) continue;
+                GraphObject->TryGetStringField(TEXT("name"), GraphName);
+                GraphObject->TryGetStringField(TEXT("graphClassPath"), GraphClassPath);
+                if (ResolveClassPath(GraphClassPath))
+                {
+                    ++ResolvedGraphClasses;
+                }
+                else
+                {
+                    ++MissingGraphClasses;
+                    AddLine(FString::Printf(TEXT("[ERROR] Graph class unavailable: %s (%s)"),
+                        *GraphName, *GraphClassPath));
+                    ++ErrorCount;
+                }
+            }
+        }
+        AddLine(FString::Printf(TEXT("Graph classes: %d resolved | %d missing"),
+            ResolvedGraphClasses, MissingGraphClasses));
+
         const TArray<TSharedPtr<FJsonValue>>* Components = nullptr;
         const int32 ComponentCount =
             Root->TryGetArrayField(TEXT("components"), Components) && Components ? Components->Num() : 0;
@@ -719,6 +877,80 @@ private:
             AddLine(TEXT("[ERROR] Missing components array."));
             ++ErrorCount;
         }
+        else
+        {
+            int32 ResolvedComponents = 0;
+            for (const TSharedPtr<FJsonValue>& ComponentValue : *Components)
+            {
+                const TSharedPtr<FJsonObject> ComponentObject =
+                    ComponentValue.IsValid() ? ComponentValue->AsObject() : nullptr;
+                FString VariableName;
+                FString ComponentClassPath;
+                if (!ComponentObject.IsValid() ||
+                    !ComponentObject->TryGetStringField(TEXT("componentClassPath"), ComponentClassPath) ||
+                    ComponentClassPath.IsEmpty())
+                {
+                    AddLine(TEXT("[ERROR] Component descriptor is missing componentClassPath."));
+                    ++ErrorCount;
+                    continue;
+                }
+
+                ComponentObject->TryGetStringField(TEXT("variableName"), VariableName);
+                if (ResolveClassPath(ComponentClassPath))
+                {
+                    ++ResolvedComponents;
+                }
+                else
+                {
+                    AddLine(FString::Printf(TEXT("[ERROR] Component class unavailable: %s (%s)"),
+                        *VariableName, *ComponentClassPath));
+                    ++ErrorCount;
+                }
+            }
+            AddLine(FString::Printf(TEXT("Component classes: %d resolved | %d total"),
+                ResolvedComponents, ComponentCount));
+        }
+
+        int32 ResolvedVariableTypeObjects = 0;
+        int32 MissingVariableTypeObjects = 0;
+        if (Variables)
+        {
+            for (const TSharedPtr<FJsonValue>& VariableValue : *Variables)
+            {
+                const TSharedPtr<FJsonObject> VariableObject =
+                    VariableValue.IsValid() ? VariableValue->AsObject() : nullptr;
+                const TSharedPtr<FJsonObject>* PinTypeObject = nullptr;
+                if (!VariableObject.IsValid() ||
+                    !VariableObject->TryGetObjectField(TEXT("pinType"), PinTypeObject) ||
+                    !PinTypeObject || !PinTypeObject->IsValid())
+                {
+                    continue;
+                }
+
+                FString TypeObjectPath;
+                if (!(*PinTypeObject)->TryGetStringField(TEXT("subcategoryObjectPath"), TypeObjectPath) ||
+                    TypeObjectPath.IsEmpty())
+                {
+                    continue;
+                }
+
+                FString VariableName;
+                VariableObject->TryGetStringField(TEXT("name"), VariableName);
+                if (StaticLoadObject(UObject::StaticClass(), nullptr, *TypeObjectPath))
+                {
+                    ++ResolvedVariableTypeObjects;
+                }
+                else
+                {
+                    ++MissingVariableTypeObjects;
+                    AddLine(FString::Printf(TEXT("[ERROR] Variable type object unavailable: %s (%s)"),
+                        *VariableName, *TypeObjectPath));
+                    ++ErrorCount;
+                }
+            }
+        }
+        AddLine(FString::Printf(TEXT("Variable type objects: %d resolved | %d missing"),
+            ResolvedVariableTypeObjects, MissingVariableTypeObjects));
 
         const TArray<TSharedPtr<FJsonValue>>* Dependencies = nullptr;
         const int32 DependencyCount =
@@ -727,6 +959,98 @@ private:
         {
             AddLine(TEXT("[ERROR] Missing dependencies array."));
             ++ErrorCount;
+        }
+        else
+        {
+            int32 ResolvedDependencies = 0;
+            int32 MissingHardDependencies = 0;
+            int32 MissingSoftDependencies = 0;
+            int32 AnimationRelatedAssets = 0;
+            int32 MeshAssets = 0;
+            int32 MaterialAssets = 0;
+            int32 AudioAssets = 0;
+            int32 OtherAssets = 0;
+
+            for (const TSharedPtr<FJsonValue>& DependencyValue : *Dependencies)
+            {
+                const TSharedPtr<FJsonObject> DependencyObject =
+                    DependencyValue.IsValid() ? DependencyValue->AsObject() : nullptr;
+                FString ObjectPath;
+                FString Kind;
+                if (!DependencyObject.IsValid() ||
+                    !DependencyObject->TryGetStringField(TEXT("objectPath"), ObjectPath) ||
+                    ObjectPath.IsEmpty())
+                {
+                    AddLine(TEXT("[ERROR] Malformed dependency descriptor."));
+                    ++ErrorCount;
+                    continue;
+                }
+                DependencyObject->TryGetStringField(TEXT("kind"), Kind);
+
+                const FName PackageName(*ObjectPath);
+                TArray<FAssetData> DependencyAssets;
+                const bool bHasAssetData =
+                    AssetRegistry.GetAssetsByPackageName(PackageName, DependencyAssets, false, false)
+                    && DependencyAssets.Num() > 0;
+                const bool bNativePackage = ObjectPath.StartsWith(TEXT("/Script/")) &&
+                    FindPackage(nullptr, *ObjectPath) != nullptr;
+
+                if (bHasAssetData || bNativePackage)
+                {
+                    ++ResolvedDependencies;
+                    for (const FAssetData& DependencyAsset : DependencyAssets)
+                    {
+                        const FString ClassPath = DependencyAsset.AssetClassPath.ToString();
+                        if (ClassPath.Contains(TEXT("Anim")) || ClassPath.Contains(TEXT("Skeleton")) ||
+                            ClassPath.Contains(TEXT("Pose")))
+                        {
+                            ++AnimationRelatedAssets;
+                        }
+                        else if (ClassPath.Contains(TEXT("Mesh")) || ClassPath.Contains(TEXT("Skeletal")))
+                        {
+                            ++MeshAssets;
+                        }
+                        else if (ClassPath.Contains(TEXT("Material")) || ClassPath.Contains(TEXT("Texture")))
+                        {
+                            ++MaterialAssets;
+                        }
+                        else if (ClassPath.Contains(TEXT("Sound")) || ClassPath.Contains(TEXT("Audio")))
+                        {
+                            ++AudioAssets;
+                        }
+                        else
+                        {
+                            ++OtherAssets;
+                        }
+                    }
+                }
+                else if (Kind == TEXT("hard"))
+                {
+                    ++MissingHardDependencies;
+                    AddLine(FString::Printf(TEXT("[ERROR] Missing hard dependency: %s"), *ObjectPath));
+                    ++ErrorCount;
+                }
+                else if (Kind == TEXT("soft"))
+                {
+                    ++MissingSoftDependencies;
+                    AddLine(FString::Printf(TEXT("[WARNING] Missing soft dependency: %s"), *ObjectPath));
+                    ++WarningCount;
+                }
+                else
+                {
+                    ++MissingSoftDependencies;
+                    AddLine(FString::Printf(TEXT("[WARNING] Dependency could not be resolved (kind=%s): %s"),
+                        *Kind, *ObjectPath));
+                    ++WarningCount;
+                }
+            }
+
+            AddLine(FString::Printf(
+                TEXT("Dependencies: %d resolved | %d missing hard | %d missing soft"),
+                ResolvedDependencies, MissingHardDependencies, MissingSoftDependencies));
+            AddLine(FString::Printf(
+                TEXT("Destination asset types: Animation/Skeleton %d | Mesh %d | Material/Texture %d | Audio %d | Other %d"),
+                AnimationRelatedAssets, MeshAssets, MaterialAssets, AudioAssets, OtherAssets));
         }
 
         const TArray<TSharedPtr<FJsonValue>>* Diagnostics = nullptr;
@@ -777,7 +1101,8 @@ private:
             ErrorCount, WarningCount));
         AddLine(TEXT(""));
         AddLine(TEXT("This is a read-only structural check. No Blueprint asset was created or modified."));
-        AddLine(TEXT("Class/dependency resolution and native graph import are separate subsequent stages."));
+        AddLine(TEXT("This preflight resolves classes and the exported transitive package dependency closure using the destination Asset Registry."));
+        AddLine(TEXT("Asset Registry resolution confirms package/class availability, not runtime compatibility or complete animation retargetability."));
 
         TSharedRef<SWindow> ReportWindow = SNew(SWindow)
             .Title(FText::FromString(TEXT("UBI - Package Preflight")))
