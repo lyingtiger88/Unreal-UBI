@@ -131,3 +131,15 @@ The repository Build.cs currently lacks ApplicationCore although the module call
 - Do not manually recreate arbitrary node types from the inspection JSON.
 - Do not promise universal cross-version compatibility.
 - Do not change unrelated plugins or projects.
+
+
+## Destination dependency resolution (implementation in progress)
+
+The transfer package dependency manifest is being expanded from a direct package list to a bounded transitive closure of hard and soft package references. Each dependency records its package path, reference kind, traversal depth, discovered asset object paths, and asset class paths.
+
+The read-only destination preflight uses the destination Asset Registry to resolve:
+- Blueprint parent class, graph classes, component classes, and variable type objects.
+- Transitive package dependencies, including animation-related assets (Animation Blueprints/sequences, skeletons and poses), skeletal/static meshes, materials/textures, audio, and other asset classes.
+- Missing hard dependencies as blocking errors and missing soft/unknown dependencies as warnings.
+
+Asset Registry presence is only an availability check. It does not prove runtime compatibility, skeleton compatibility, animation retargetability, plugin version compatibility, or successful graph import. Those require dedicated compatibility checks and subsequent import/compile tests. Dependency traversal is bounded to prevent runaway scans; reaching the bound must be reported as an incomplete manifest.
