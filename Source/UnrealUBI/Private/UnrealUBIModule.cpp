@@ -324,6 +324,7 @@ namespace UnrealUBI
         }
         Root->SetArrayField(TEXT("dependencies"), DependenciesJson);
 
+        TArray<TSharedPtr<FJsonValue>> Diagnostics;
         if (bDependencyLimitReached)
         {
             TSharedRef<FJsonObject> LimitDiagnostic = MakeShared<FJsonObject>();
@@ -334,8 +335,6 @@ namespace UnrealUBI
             LimitDiagnostic->SetStringField(TEXT("subject"), Blueprint->GetPathName());
             Diagnostics.Add(MakeShared<FJsonValueObject>(LimitDiagnostic));
         }
-
-        TArray<TSharedPtr<FJsonValue>> Diagnostics;
         TSharedRef<FJsonObject> Diagnostic = MakeShared<FJsonObject>();
         Diagnostic->SetStringField(TEXT("severity"), TEXT("warning"));
         Diagnostic->SetStringField(TEXT("code"), TEXT("initial_graph_scope"));
