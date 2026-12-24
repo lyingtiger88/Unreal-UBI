@@ -265,3 +265,35 @@ Acceptance requires:
 - Dependency-resolution preflight is retained as the initial scanner implementation and must be evaluated against Unreal's migration dependency gathering.
 - Existing PRs remain unmerged until their code is reconciled with this architecture and passes local UE 5.8 build and runtime tests.
 - Docs/HYBRID_BLUEPRINT_TRANSFER.md is historical/graph-transfer documentation. This document governs the new whole-asset package direction.
+
+
+## 12. UE 5.8 local header verification update
+
+The installed UE 5.8 headers have now been inspected locally. The following are confirmed by the user's installation:
+
+- `IAssetTools::MigratePackages` exposes the overload accepting explicit `AllDependenciesToMigrate` and `ExcludedDependencies` sets.
+- `IAssetTools::BuildMigrateDependencies` is available for Unreal's own migration dependency calculation.
+- `FMigrationOptions` supports `Skip`, `Overwrite`, and `Cancel`; its constructor defaults to `Skip`. UBI must keep its own explicit conflict workflow and must not expose implicit overwrite.
+- `IAssetTools::GetOnPackageMigration()` returns the `UE::AssetTools::FOnPackageMigration` multicast delegate, whose callback receives `FPackageMigrationContext&`.
+- The delegate declaration notes that migration callbacks are only emitted when `AssetTools.UseNewPackageMigration` is enabled. The spike must detect/record this setting and must not assume callbacks will occur.
+- During the callback, UBI may read the current migration step, migrated package records, destination filenames, and Unreal-filtered excluded dependencies. The context is non-copyable and must not be retained beyond the callback; copy required scalar/string data immediately.
+- The inspected public context header does not expose getters for its private success, warning, or error message arrays. The `Add...` methods are write-side notification methods, not message readers. UBI must not claim it can retrieve those message arrays through this public context API.
+
+The installed headers confirm API availability, not runtime behavior. The next gate remains an isolated editor-only spike that compiles against this exact engine and records callback behavior, produced files, source immutability, cancellation, and sidecars.
+
+## 13. Mandatory SHA-256 file-integrity acceptance
+
+SHA-256 is the required file-level integrity criterion for every package round-trip test. All hashing and comparison runs locally on the user's machine; large asset files are not to be uploaded for review.
+
+For each staged payload file, record and compare:
+
+1. Source/staging input SHA-256.
+2. Staged inventory SHA-256.
+3. Archive-extracted file SHA-256.
+4. Destination file SHA-256 after import, where applicable.
+
+The report must include the normalized relative filename, byte size, each available hash, and one result status. It must summarize matched, mismatched, missing, and unexpected/extra files. Any mismatch, missing file, or unexpected file fails byte-integrity acceptance.
+
+For an encrypted archive, the ciphertext/container hash is a separate archive-integrity value; it is not a substitute for hashing the plaintext payload files after authenticated extraction.
+
+SHA-256 equality proves byte-for-byte identity only. It does not prove that Unreal can load an asset, resolve references, compile a Blueprint, or execute it correctly. Those remain separate compatibility and runtime validation gates.
