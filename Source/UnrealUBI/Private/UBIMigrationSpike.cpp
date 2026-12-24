@@ -1,4 +1,5 @@
 #include "UBIMigrationSpike.h"
+#include "Modules/ModuleManager.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -178,6 +179,13 @@ namespace UnrealUBI
         for (const FName& Root : RootPackages)
         {
             Report += Root.ToString() + TEXT("\n");
+        }
+        Report += TEXT("\n[PROJECT DEPENDENCIES]\n");
+        TArray<FName> SortedProjectDependencies = AllDependenciesToMigrate.Array();
+        SortedProjectDependencies.Sort(FNameLexicalLess());
+        for (const FName& Dependency : SortedProjectDependencies)
+        {
+            Report += Dependency.ToString() + TEXT("\n");
         }
         Report += TEXT("\n[EXTERNAL REQUIREMENTS]\n");
         for (const FName& Requirement : ExcludedDependencies)
