@@ -240,6 +240,7 @@ namespace UnrealUBI
 
         int32 QueueIndex = 0;
         bool bDependencyLimitReached = false;
+        bool bDependencyDepthLimitReached = false;
         const int32 MaxDependencyPackages = 10000;
         const int32 MaxDependencyDepth = 64;
 
@@ -248,6 +249,7 @@ namespace UnrealUBI
             const FQueuedDependency Current = DependencyQueue[QueueIndex++];
             if (Current.Depth >= MaxDependencyDepth)
             {
+                bDependencyDepthLimitReached = true;
                 continue;
             }
 
@@ -329,13 +331,13 @@ namespace UnrealUBI
         Root->SetArrayField(TEXT("dependencies"), DependenciesJson);
 
         TArray<TSharedPtr<FJsonValue>> Diagnostics;
-        if (bDependencyLimitReached)
+        if (bDependencyLimitReached || bDependencyDepthLimitReached)
         {
             TSharedRef<FJsonObject> LimitDiagnostic = MakeShared<FJsonObject>();
             LimitDiagnostic->SetStringField(TEXT("severity"), TEXT("warning"));
             LimitDiagnostic->SetStringField(TEXT("code"), TEXT("dependency_scan_limit"));
             LimitDiagnostic->SetStringField(TEXT("message"),
-                TEXT("The transitive dependency scan reached its safety limit. The package dependency list may be incomplete."));
+                TEXT("The transitive dependency scan reached its package-count or depth safety limit. The package dependency list may be incomplete."));
             LimitDiagnostic->SetStringField(TEXT("subject"), Blueprint->GetPathName());
             Diagnostics.Add(MakeShared<FJsonValueObject>(LimitDiagnostic));
         }
