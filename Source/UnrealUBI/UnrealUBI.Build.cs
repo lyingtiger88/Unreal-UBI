@@ -24,9 +24,11 @@ public class UnrealUBI : ModuleRules
                 "KismetCompiler",
                 "Json",
                 "JsonUtilities",
+                "ApplicationCore",
                 "Slate",
                 "SlateCore",
-                "ToolMenus"
+                "ToolMenus",
+                "DesktopPlatform"
             });
     }
 }
