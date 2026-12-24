@@ -181,9 +181,7 @@ namespace UnrealUBI
             Report += Root.ToString() + TEXT("\n");
         }
         Report += TEXT("\n[PROJECT DEPENDENCIES]\n");
-        TArray<FName> SortedProjectDependencies = AllDependenciesToMigrate.Array();
-        SortedProjectDependencies.Sort(FNameLexicalLess());
-        for (const FName& Dependency : SortedProjectDependencies)
+        for (const FName& Dependency : AllDependenciesToMigrate)
         {
             Report += Dependency.ToString() + TEXT("\n");
         }
