@@ -32,8 +32,29 @@ namespace UnrealUBI
             return;
         }
 
+        // Accept assets from the project mount (/Game/) and mounted plugin
+        // content roots. Engine (/Engine/) and native script (/Script/) packages
+        // are requirements, not migratable content roots.
+        auto GetMountRoot = [](const FString& PackagePath) -> FString
+        {
+            if (!PackagePath.StartsWith(TEXT("/")))
+            {
+                return FString();
+            }
+
+            const int32 SecondSlash = PackagePath.Find(
+                TEXT("/"), ESearchCase::CaseSensitive, ESearchDir::FromStart, 1);
+            if (SecondSlash == INDEX_NONE)
+            {
+                return FString();
+            }
+
+            return PackagePath.Left(SecondSlash + 1);
+        };
+
         TArray<FName> RootPackages;
         TSet<FName> RootSet;
+        TSet<FString> RootMounts;
         for (const FAssetData& Asset : SelectedAssets)
         {
             if (Asset.PackageName.IsNone())
@@ -41,13 +62,20 @@ namespace UnrealUBI
                 continue;
             }
 
-            // This first spike intentionally migrates project assets only.
-            // Engine and plugin assets are recorded as requirements, not copied.
-            if (!Asset.PackageName.ToString().StartsWith(TEXT("/Game/")))
+            const FString PackagePath = Asset.PackageName.ToString();
+            const FString MountRoot = GetMountRoot(PackagePath);
+            const bool bSupportedContentRoot =
+                !MountRoot.IsEmpty() &&
+                MountRoot != TEXT("/Engine/") &&
+                MountRoot != TEXT("/Script/") &&
+                !PackagePath.StartsWith(TEXT("/Engine/")) &&
+                !PackagePath.StartsWith(TEXT("/Script/"));
+
+            if (!bSupportedContentRoot)
             {
                 UE_LOG(LogUBIMigrationSpike, Warning,
-                    TEXT("Skipping non-project root asset for this spike: %s"),
-                    *Asset.PackageName.ToString());
+                    TEXT("Skipping unsupported root package: %s"),
+                    *PackagePath);
                 continue;
             }
 
@@ -55,13 +83,14 @@ namespace UnrealUBI
             {
                 RootSet.Add(Asset.PackageName);
                 RootPackages.Add(Asset.PackageName);
+                RootMounts.Add(MountRoot);
             }
         }
 
         if (RootPackages.IsEmpty())
         {
             UE_LOG(LogUBIMigrationSpike, Error,
-                TEXT("No /Game root assets selected. Engine/plugin roots are not supported by this first spike."));
+                TEXT("No supported content roots selected. Select /Game or mounted plugin Content assets; /Engine and /Script roots are requirements only."));
             return;
         }
 
@@ -108,13 +137,15 @@ namespace UnrealUBI
                 Queue.Add(Dependency);
 
                 const FString DependencyPath = Dependency.ToString();
-                if (DependencyPath.StartsWith(TEXT("/Game/")))
+                const FString DependencyMount = GetMountRoot(DependencyPath);
+                if (DependencyPath.StartsWith(TEXT("/Game/")) || RootMounts.Contains(DependencyMount))
                 {
+                    // Include project content and dependencies belonging to a selected
+                    // plugin mount. Other plugin/engine mounts remain explicit requirements.
                     AllDependenciesToMigrate.Add(Dependency);
                 }
                 else
                 {
-                    // Engine, script and plugin packages remain external requirements.
                     ExcludedDependencies.Add(Dependency);
                 }
             }
