@@ -8,8 +8,8 @@ Validate the first whole-asset migration path in an isolated Unreal project befo
 
 - Reads selected assets from the Content Browser.
 - Accepts root assets under `/Game/` and mounted plugin content roots (for example `/GASPALS/`). `/Engine/` and `/Script/` are not accepted as content roots.
-- Walks hard package, soft package, hard management, and soft management dependencies transitively through Asset Registry.
-- Adds `/Game/` dependencies and dependencies under the selected root plugin mount(s) to the explicit migration set.
+- Walks hard package, soft package, hard management, and soft management dependencies transitively through Asset Registry, but only recurses into `/Game/` and the selected plugin mount(s). External Engine/other-plugin mounts are recorded without recursively scanning their entire graphs.
+- Adds `/Game/` dependencies and dependencies under the selected root plugin mount(s) to the explicit migration set. This includes project-content dependencies referenced by a plugin root, and same-plugin dependencies referenced by that root.
 - Records dependencies from other plugin mounts, Engine content, and native script packages as external requirements.
 - Stops before migration if the 10,000-package safety limit is reached.
 - Calls the UE 5.8 `IAssetTools::MigratePackages` overload with explicit dependency and exclusion sets.
