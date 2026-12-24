@@ -19,6 +19,7 @@ public class UnrealUBI : ModuleRules
             {
                 "UnrealEd",
                 "AssetTools",
+                "ContentBrowser",
                 "AssetRegistry",
                 "BlueprintGraph",
                 "Kismet",
