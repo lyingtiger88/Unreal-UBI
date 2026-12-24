@@ -267,8 +267,8 @@ namespace UnrealUBI
 
             TArray<FName> HardDependencies;
             TArray<FName> SoftDependencies;
-            AssetRegistry.GetDependencies(Current.PackageName, HardDependencies, HardOptions);
-            AssetRegistry.GetDependencies(Current.PackageName, SoftDependencies, SoftOptions);
+            AssetRegistry.K2_GetDependencies(Current.PackageName, HardOptions, HardDependencies);
+            AssetRegistry.K2_GetDependencies(Current.PackageName, SoftOptions, SoftDependencies);
 
             auto EnqueueDependency = [&](const FName& Dependency, const TCHAR* Kind)
             {
