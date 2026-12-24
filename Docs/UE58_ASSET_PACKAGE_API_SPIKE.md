@@ -92,3 +92,28 @@ Do not implement the final staging service until:
 - Migration behavior is observed with a Blueprint plus Animation Blueprint, Skeleton, Skeletal Mesh, Material, Texture, and at least one plugin asset.
 - The output inventory is complete and deterministic.
 - Failure and cancellation behavior is understood.
+
+
+## Local UE 5.8 header verification result
+
+The user inspected the installed headers under `D:\GameDev\UE_5.8`. The following signatures and declarations are confirmed:
+
+- `IAssetTools::MigratePackages(PackageNames, DestinationPath, AllDependenciesToMigrate, ExcludedDependencies, Options)`.
+- `IAssetTools::BuildMigrateDependencies(...)`.
+- `IAssetTools::GetOnPackageMigration()`, returning `UE::AssetTools::FOnPackageMigration&`.
+- The delegate callback receives `UE::AssetTools::FPackageMigrationContext&`.
+- `FPackageMigrationContext` exposes `GetCurrentStep()`, `GetMigrationPackagesData()`, and `GetExcludedDependencies()`. Each migration package record exposes original package name, instanced package name, destination filename, and the instanced package pointer.
+- The context is non-copyable. UBI must copy required data during the callback and must not retain its reference.
+- The delegate comment states it is emitted only when `AssetTools.UseNewPackageMigration` is enabled.
+- The context's success/warning/error message arrays are private. Public `AddSucessfullMigrationMessage`, `AddWarningMigrationMessage`, and `AddErrorMigrationMessage` methods add messages; they do not expose getters. Do not rely on them to read Unreal's internal message arrays.
+- `FMigrationOptions` defaults to `EAssetMigrationConflict::Skip`; the native enum supports `Skip`, `Overwrite`, and `Cancel`. UBI's Rename policy must be implemented separately with Unreal-aware rename/reference repair.
+
+This closes the header-existence question but not the runtime proof. A local compile and isolated migration test are still required.
+
+## Mandatory SHA-256 round-trip report
+
+SHA-256 is the required local file-integrity criterion. Do not request or upload large asset files. The test utility must hash locally and emit a machine-readable report with relative path, byte size, source/staging hash, archive-extracted hash, destination hash when applicable, and status.
+
+Acceptance requires exact hash equality for every expected file and explicit counts for matched, mismatched, missing, and extra files. Any mismatch, missing file, or extra file fails byte-integrity acceptance. The encrypted container/ciphertext hash must be reported separately from plaintext payload hashes.
+
+Hash equality proves byte identity, not Unreal compatibility. Asset loading, reference resolution, Blueprint compilation, and runtime validation remain independent checks.
