@@ -31,8 +31,9 @@ The container format is UBI-specific. The cryptographic algorithms are establish
 - Blueprint inspection and JSON reporting exist.
 - Hybrid Blueprint graph transfer and destination dependency preflight are present on development branches.
 - The dependency scanner is the starting point for the whole-asset collector, but it must be compared against Unreal's own AssetTools migration dependency gathering.
-- Whole-asset staging, archive read/write, encryption, and destination import are not yet implemented.
-- The dependency-resolution implementation has compiled successfully in the user's Unreal Engine 5.8 test project. Runtime validation is still pending.
+- An initial UE 5.8 migration spike is implemented: it reads Content Browser selection, scans hard/soft package and management dependencies transitively, keeps non-`/Game` dependencies as external requirements, and invokes `IAssetTools::MigratePackages` into an isolated `Saved/UBI/Staging` directory.
+- The spike writes a file inventory and dependency report under `Saved/UBI/Reports`. SHA-256 verification, migration callback diagnostics, automated source-to-staging matching, archive read/write, encryption, and destination import remain pending.
+- The migration spike has not yet been compiled or runtime-tested in the user's local UE 5.8 project.
 
 ## Architecture
 
