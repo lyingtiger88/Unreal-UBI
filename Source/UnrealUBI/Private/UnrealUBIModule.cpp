@@ -232,7 +232,11 @@ namespace UnrealUBI
         TMap<FName, FQueuedDependency> UniqueDependencies;
         TSet<FName> VisitedPackages;
         VisitedPackages.Add(Asset.PackageName);
-        DependencyQueue.Add({ Asset.PackageName, TEXT("root"), 0 });
+        FQueuedDependency RootDependency;
+        RootDependency.PackageName = Asset.PackageName;
+        RootDependency.Kind = TEXT("root");
+        RootDependency.Depth = 0;
+        DependencyQueue.Add(RootDependency);
 
         int32 QueueIndex = 0;
         bool bDependencyLimitReached = false;
