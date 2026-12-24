@@ -52,7 +52,7 @@ The exact binary layout is a versioned implementation contract and must be speci
 5. Write to a temporary output file, flush and close it, then atomically move it to the final path.
 
 Recommended first cryptographic profile:
-- AES-256-GCM for authenticated encryption.
+- AES-256-GCM for authenticated encryption. Unreal FAES is explicitly prohibited: Epic warns against using it for new encryption because its current implementation exposes repeated plaintext patterns and lacks authenticated encryption. A vetted AEAD provider must be verified for UE 5.8 platforms.
 - Argon2id for deriving a key from a user password, with versioned and bounded parameters.
 - Cryptographically secure random salt and nonce material.
 - Strict parameter bounds before expensive KDF work.
@@ -113,7 +113,9 @@ Dynamic references, soft paths assembled at runtime, string-based asset loads, P
 
 Do not manually copy arbitrary files from the source Content directory as the sole discovery mechanism.
 
-The implementation must investigate and use the UE 5.8-supported AssetTools migration workflow, including dependency gathering and package migration, to create a staging set. Exact APIs and behavior must be confirmed against installed 5.8 headers and a real editor build before coding against assumed signatures.
+The UE 5.8 public API documents IAssetTools::MigratePackages overloads that migrate selected packages and dependencies to another folder, including an overload accepting explicit dependency and exclusion sets. FMigrationOptions exposes dependency handling and destination conflict settings. This is the leading staging candidate, but exact installed-header signatures, diagnostics, sidecar behavior, cancellation, and source immutability still require a local UE 5.8 spike before production use.
+
+The migration API is a staging primitive, not a UBI archive writer. UBI must inventory the staged files and sidecars, then package them separately. See Docs/UE58_ASSET_PACKAGE_API_SPIKE.md for the documented signatures, open questions, and test gate.
 
 The staging layer must:
 - operate on a temporary UBI staging directory or project Content root;
