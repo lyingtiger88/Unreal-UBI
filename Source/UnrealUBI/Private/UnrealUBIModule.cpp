@@ -256,12 +256,16 @@ namespace UnrealUBI
             FAssetRegistryDependencyOptions HardOptions;
             HardOptions.bIncludeHardPackageReferences = true;
             HardOptions.bIncludeSoftPackageReferences = false;
+            HardOptions.bIncludeHardManagementReferences = true;
+            HardOptions.bIncludeSoftManagementReferences = false;
             HardOptions.bIncludeGamePackageReferences = true;
             HardOptions.bIncludeEditorOnlyPackageReferences = true;
 
             FAssetRegistryDependencyOptions SoftOptions;
             SoftOptions.bIncludeHardPackageReferences = false;
             SoftOptions.bIncludeSoftPackageReferences = true;
+            SoftOptions.bIncludeHardManagementReferences = false;
+            SoftOptions.bIncludeSoftManagementReferences = true;
             SoftOptions.bIncludeGamePackageReferences = true;
             SoftOptions.bIncludeEditorOnlyPackageReferences = true;
 
