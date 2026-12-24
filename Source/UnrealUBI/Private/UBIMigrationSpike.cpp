@@ -9,6 +9,7 @@
 #include "ContentBrowserModule.h"
 #include "IContentBrowserSingleton.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "Misc/App.h"
 #include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
@@ -168,9 +169,46 @@ namespace UnrealUBI
         }
 
         const FString RunId = FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S"));
-        const FString StagingContent = FPaths::Combine(
-            FPaths::ProjectSavedDir(), TEXT("UBI"), TEXT("Staging"), RunId, TEXT("Content"));
+        const FString StagingRoot = FPaths::Combine(
+            FPaths::ProjectSavedDir(), TEXT("UBI"), TEXT("Staging"), RunId);
+        const FString StagingContent = FPaths::Combine(StagingRoot, TEXT("Content"));
+        const FString StagingConfig = FPaths::Combine(StagingRoot, TEXT("Config"));
+
+        // AssetTools validates the destination as an actual game Content folder.
+        // A bare Saved/.../Content directory is rejected even though its leaf is
+        // named "Content". Give the isolated staging directory the minimum
+        // project structure required by the migration API: .uproject + Config + Content.
+        const FString SourceProjectFile = FPaths::GetProjectFilePath();
+        const FString SourceConfig = FPaths::ProjectConfigDir();
+        const FString StagingProjectFile = FPaths::Combine(
+            StagingRoot, FPaths::GetCleanFilename(SourceProjectFile));
+
+        IFileManager::Get().MakeDirectory(*StagingRoot, true);
         IFileManager::Get().MakeDirectory(*StagingContent, true);
+
+        if (!IFileManager::Get().FileExists(*SourceProjectFile) ||
+            !IFileManager::Get().DirectoryExists(*SourceConfig))
+        {
+            UE_LOG(LogUBIMigrationSpike, Error,
+                TEXT("Cannot prepare isolated staging project. Project file: %s; Config: %s"),
+                *SourceProjectFile, *SourceConfig);
+            return;
+        }
+
+        if (IFileManager::Get().Copy(*StagingProjectFile, *SourceProjectFile) != COPY_OK)
+        {
+            UE_LOG(LogUBIMigrationSpike, Error,
+                TEXT("Failed to copy project descriptor into staging: %s"), *StagingProjectFile);
+            return;
+        }
+
+        IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+        if (!PlatformFile.CopyDirectoryTree(*StagingConfig, *SourceConfig, true))
+        {
+            UE_LOG(LogUBIMigrationSpike, Error,
+                TEXT("Failed to copy project Config directory into staging: %s"), *StagingConfig);
+            return;
+        }
 
         FAssetToolsModule& AssetToolsModule =
             FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools"));
