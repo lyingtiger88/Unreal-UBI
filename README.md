@@ -1,63 +1,55 @@
 # Unreal UBI
 
-An editor-only Unreal Engine 5.8 plugin for Blueprint inspection and hybrid Blueprint transfer.
+Unreal UBI is an Unreal Engine 5.8 editor plugin evolving into a whole-asset packaging and migration system.
 
-## Current capabilities
+## Product direction
 
-- Reads the Blueprint currently open in the Blueprint Editor.
-- Displays a structured JSON inspection report with graphs, nodes, pins, links, variables, components, and dependencies.
-- Copies the inspection report to the system clipboard.
-- On the `feature/hybrid-blueprint-transfer` development branch, creates a versioned UBI interchange package containing native Unreal graph clipboard text plus structured metadata.
-- Keeps the existing project-wide `UBI.Dump` JSON report.
+The primary workflow is to select one or more root assets, discover their supported dependency closure, stage the complete migration set with Unreal-supported tools, and package it into one compressed, authenticated, password-encrypted .ubi archive.
 
-## Hybrid transfer direction
+The package is intended to carry complete supported asset sets, not just Blueprint graph text. Typical content includes:
+- Blueprints, Blueprint interfaces and Widgets;
+- Animation Blueprints, Sequences, Montages, Blend Spaces, Skeletons and related assets;
+- Skeletal/Static Meshes and Physics Assets;
+- Materials, Material Functions, Material Instances and Textures;
+- Niagara, audio, data assets, curves, tables and other supported Unreal assets.
 
-The transfer package combines:
-- Native Unreal graph text produced by `FEdGraphUtilities::ExportNodesToText`, used as the authoritative node/pin/connection serialization.
-- A versioned UBI JSON envelope containing source Blueprint metadata, graph descriptors, variables, component descriptors, dependencies, and diagnostics.
+Engine and plugin content is tracked as a versioned requirement by default rather than blindly copied. Dynamic references, external files and unsupported asset families must be reported; they must never be silently omitted.
 
-The long-term workflow supports:
-- Paste as a new Blueprint asset.
-- Paste/merge supported content into an existing Blueprint.
+## Package and security direction
 
-**Important:** Paste/import is not implemented yet. The current development branch only adds the package contract and initial export payload. Do not treat the JSON inspection report as an importable Blueprint.
+- Dedicated .ubi container with a versioned header and manifest.
+- Unreal-native asset migration/serialization for package staging; no custom reimplementation of the uasset format.
+- Compression before encryption.
+- AES-256-GCM authenticated encryption and Argon2id password-based key derivation, subject to UE 5.8 implementation/provider verification.
+- Chunked authenticated encryption for large packages.
+- Destination preflight, explicit conflict handling, reference validation and Blueprint compilation before finalizing an import.
 
-See [Docs/HYBRID_BLUEPRINT_TRANSFER.md](Docs/HYBRID_BLUEPRINT_TRANSFER.md) for architecture, compatibility rules, phases, and test matrix.
+The container format is UBI-specific. The cryptographic algorithms are established standards, not a home-grown cipher.
+
+## Current implementation status
+
+- Blueprint inspection and JSON reporting exist.
+- Hybrid Blueprint graph transfer and destination dependency preflight are present on development branches.
+- The dependency scanner is the starting point for the whole-asset collector, but it must be compared against Unreal's own AssetTools migration dependency gathering.
+- Whole-asset staging, archive read/write, encryption, and destination import are not yet implemented.
+- The dependency-resolution implementation has compiled successfully in the user's Unreal Engine 5.8 test project. Runtime validation is still pending.
+
+## Architecture
+
+The governing architecture and implementation phases are documented in [Docs/UBI_ASSET_PACKAGE_ARCHITECTURE.md](Docs/UBI_ASSET_PACKAGE_ARCHITECTURE.md).
+
+The earlier [hybrid Blueprint graph transfer document](Docs/HYBRID_BLUEPRINT_TRANSFER.md) remains as historical and optional graph-level transfer design; it is no longer the primary product direction.
 
 ## Requirements
 
-- Unreal Engine 5.8
-- A C++-capable Unreal project
+- Unreal Engine 5.8 for the current development target.
+- A C++-capable Unreal project.
+- Editor-only plugin for the initial implementation.
 
 ## Install
 
-Copy the plugin contents into a folder named `UnrealUBI` under:
+Copy the plugin into YourProject/Plugins/UnrealUBI, generate project files if needed, build the Editor target, enable Unreal UBI in the Plugins window, then restart the editor.
 
-`YourProject/Plugins/UnrealUBI`
+## Safety and compatibility
 
-Generate project files if needed, build the Editor target, enable **Unreal UBI** in the Plugins window, then restart the editor.
-
-## Run
-
-Open a Blueprint asset and click **UBI** in its Blueprint Editor toolbar.
-
-The inspection window provides:
-- **Copy Blueprint Text**: copies the human/machine-readable inspection JSON.
-- **Copy UBI Transfer Package**: copies the hybrid interchange package (development branch).
-
-The project-wide report can also be generated from the Output Log with:
-
-`UBI.Dump`
-
-Output path:
-
-`YourProject/Saved/UBI/BlueprintReport.json`
-
-## Current limitations
-
-- The initial transfer exporter enumerates the graph collections currently handled by UBI: event, function, macro, and delegate signature graphs.
-- Specialized and nested graph families, including AnimGraph and State Machine internals, need dedicated support.
-- Component transfer currently records component names and classes, not complete template property state or all attachment metadata.
-- Dependency remapping is not implemented.
-- Paste as New Blueprint and Merge into Existing Blueprint are not implemented.
-- Native graph text and package round-trip behavior must be compiled and tested against the target UE 5.8 installation before claiming compatibility.
+No lossless or universal compatibility claim will be made without real source-to-destination tests. Missing dependencies, unsupported content, plugin requirements, collisions and version mismatches must be visible before destination mutation. Existing assets must never be overwritten without explicit user approval and a recovery plan.
