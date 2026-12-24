@@ -143,7 +143,7 @@ namespace UnrealUBI
 
         FMigrationOptions MigrationOptions;
         MigrationOptions.bPrompt = false;
-        MigrationOptions.bIgnoreDependencies = true;
+        MigrationOptions.bIgnoreDependencies = false;
         MigrationOptions.AssetConflict = EAssetMigrationConflict::Cancel;
 
         UE_LOG(LogUBIMigrationSpike, Display,
