@@ -212,6 +212,22 @@
               "string",
               "null"
             ]
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "assetPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assetClassPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
