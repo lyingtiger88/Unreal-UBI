@@ -1,4 +1,5 @@
 #include "Modules/ModuleManager.h"
+#include "UBIMigrationSpike.h"
 #include "BlueprintEditorContext.h"
 #include "ToolMenus.h"
 #include "ToolMenu.h"
@@ -518,6 +519,12 @@ public:
             FConsoleCommandDelegate::CreateRaw(this, &FUnrealUBIModule::DumpBlueprints),
             ECVF_Default);
 
+        MigrationCommand = IConsoleManager::Get().RegisterConsoleCommand(
+            TEXT("UBI.MigrateSelection"),
+            TEXT("Stage the selected Content Browser assets and their project dependency closure for the UBI migration spike."),
+            FConsoleCommandDelegate::CreateStatic(&UnrealUBI::RunMigrationSpike),
+            ECVF_Default);
+
         UToolMenus::RegisterStartupCallback(
             FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FUnrealUBIModule::RegisterMenus));
 
@@ -532,12 +539,19 @@ public:
             DumpCommand = nullptr;
         }
 
+        if (MigrationCommand)
+        {
+            IConsoleManager::Get().UnregisterConsoleObject(MigrationCommand, false);
+            MigrationCommand = nullptr;
+        }
+
         UToolMenus::UnRegisterStartupCallback(this);
         UToolMenus::UnregisterOwner(this);
     }
 
 private:
     IConsoleObject* DumpCommand = nullptr;
+    IConsoleObject* MigrationCommand = nullptr;
 
     void RegisterMenus()
     {

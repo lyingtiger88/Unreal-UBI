@@ -18,6 +18,8 @@ public class UnrealUBI : ModuleRules
             new string[]
             {
                 "UnrealEd",
+                "AssetTools",
+                "ContentBrowser",
                 "AssetRegistry",
                 "BlueprintGraph",
                 "Kismet",
